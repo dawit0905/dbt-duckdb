@@ -604,6 +604,52 @@ SELECT 3 AS id, 'Charlie' AS name, 35 AS age, 'Director' AS job
 {% endif %}
 """
 
+_merge_custom_clauses_default_mode = """
+{{ config(
+    materialized='incremental',
+    incremental_strategy='merge',
+    unique_key='id',
+    merge_clauses={
+        'when_matched': [{'action': 'update'}],
+        'when_not_matched': [{'action': 'insert'}]
+    }
+) }}
+
+{% if is_incremental() %}
+SELECT 1 AS id, 'Alice Updated' AS name, 26 AS age, 'Senior Engineer' AS job
+UNION ALL
+SELECT 4 AS id, 'Diana' AS name, 28 AS age, 'Designer' AS job
+{% else %}
+SELECT 1 AS id, 'Alice' AS name, 25 AS age, 'Engineer' AS job
+UNION ALL
+SELECT 2 AS id, 'Bob' AS name, 30 AS age, 'Manager' AS job
+UNION ALL
+SELECT 3 AS id, 'Charlie' AS name, 35 AS age, 'Director' AS job
+{% endif %}
+"""
+
+_merge_custom_clauses_default_mode_new_column = """
+{{ config(
+    materialized='incremental',
+    incremental_strategy='merge',
+    unique_key='id',
+    merge_clauses={
+        'when_matched': [{'action': 'update'}],
+        'when_not_matched': [{'action': 'insert'}]
+    }
+) }}
+
+{% if is_incremental() %}
+SELECT 1 AS id, 'Alice Updated' AS name, 'new' AS extra
+UNION ALL
+SELECT 4 AS id, 'Diana' AS name, 'new' AS extra
+{% else %}
+SELECT 1 AS id, 'Alice' AS name
+UNION ALL
+SELECT 2 AS id, 'Bob' AS name
+{% endif %}
+"""
+
 # Validation test models
 _merge_invalid_condition_type = """
 {{ config(
@@ -694,6 +740,35 @@ _merge_invalid_clause_element = """
     unique_key='id',
     merge_clauses={
         'when_matched': ['not_a_dict']
+    }
+) }}
+
+SELECT 1 AS id, 'Alice' AS name, 25 AS age, 'Engineer' AS job
+"""
+
+_merge_explicit_update_without_mode = """
+{{ config(
+    materialized='incremental',
+    incremental_strategy='merge',
+    unique_key='id',
+    merge_clauses={
+        'when_matched': [{'action': 'update', 'update': {'include': ['name']}}]
+    }
+) }}
+
+SELECT 1 AS id, 'Alice' AS name, 25 AS age, 'Engineer' AS job
+"""
+
+_merge_explicit_insert_without_mode = """
+{{ config(
+    materialized='incremental',
+    incremental_strategy='merge',
+    unique_key='id',
+    merge_clauses={
+        'when_not_matched': [{
+            'action': 'insert',
+            'insert': {'columns': ['id'], 'values': ['DBT_INTERNAL_SOURCE.id']}
+        }]
     }
 ) }}
 
@@ -887,6 +962,8 @@ class TestIncrementalMerge:
             "merge_with_set_expressions.sql": _merge_with_set_expressions,
             "merge_with_returning.sql": _merge_with_returning,
             "merge_custom_clauses.sql": _merge_custom_clauses,
+            "merge_custom_clauses_default_mode.sql": _merge_custom_clauses_default_mode,
+            "merge_custom_clauses_default_mode_new_column.sql": _merge_custom_clauses_default_mode_new_column,
             "merge_using_columns.sql": _merge_using_columns,
             "merge_using_columns_with_predicates.sql": _merge_using_columns_with_predicates,
             "merge_new_column_ignored.sql": _merge_new_column_ignored,
@@ -998,6 +1075,20 @@ class TestIncrementalMerge:
         bob = project.run_sql(f"SELECT COUNT(*) as count FROM {relation} WHERE id = 2", fetch="one")
         assert bob[0] == 1
 
+    def test_merge_custom_clauses_default_mode(self, project):
+        """Clauses without a mode update and insert by name"""
+        run_dbt(["run", "--select", "merge_custom_clauses_default_mode"], expect_pass=True)
+        run_dbt(["run", "--select", "merge_custom_clauses_default_mode"], expect_pass=True)
+
+        relation = relation_from_name(project.adapter, "merge_custom_clauses_default_mode")
+        rows = project.run_sql(f"SELECT id, name, age FROM {relation} ORDER BY id", fetch="all")
+        assert rows == [
+            (1, "Alice Updated", 26),
+            (2, "Bob", 30),
+            (3, "Charlie", 35),
+            (4, "Diana", 28),
+        ]
+
     def test_merge_using_columns(self, project):
         """Test merge joining on merge_on_using_columns instead of unique_key"""
         run_dbt(["run", "--select", "merge_using_columns"], expect_pass=True)
@@ -1017,7 +1108,12 @@ class TestIncrementalMerge:
         assert rows == [(1, "Alice Updated"), (2, "Bob"), (3, "Charlie"), (4, "Diana")]
 
     @pytest.mark.parametrize(
-        "model", ["merge_new_column_ignored", "merge_new_column_ignored_update_columns"]
+        "model",
+        [
+            "merge_new_column_ignored",
+            "merge_new_column_ignored_update_columns",
+            "merge_custom_clauses_default_mode_new_column",
+        ],
     )
     def test_merge_new_column_ignored(self, project, model):
         """A column the model adds is left out of the target, as with the other strategies"""
@@ -1045,6 +1141,8 @@ class TestIncrementalMergeValidation:
             "merge_empty_clauses.sql": _merge_empty_clauses,
             "merge_invalid_clause_list.sql": _merge_invalid_clause_list,
             "merge_invalid_clause_element.sql": _merge_invalid_clause_element,
+            "merge_explicit_update_without_mode.sql": _merge_explicit_update_without_mode,
+            "merge_explicit_insert_without_mode.sql": _merge_explicit_insert_without_mode,
             "merge_ducklake_returning.sql": _merge_with_returning,
             "merge_ducklake_multiple_updates.sql": _merge_ducklake_multiple_updates,
             "merge_ducklake_update_delete.sql": _merge_ducklake_update_delete,
@@ -1103,6 +1201,14 @@ class TestIncrementalMergeValidation:
         run_dbt(["run", "--select", "merge_invalid_clause_element"], expect_pass=True)
         result = run_dbt(["run", "--select", "merge_invalid_clause_element"], expect_pass=False)
         assert "elements must be dictionaries, found: not_a_dict" in str(result.results[0].message)
+
+    @pytest.mark.parametrize("action", ["update", "insert"])
+    def test_explicit_columns_without_mode(self, project, action):
+        """Explicit columns are not dropped in favor of the default mode"""
+        model = f"merge_explicit_{action}_without_mode"
+        run_dbt(["run", "--select", model], expect_pass=True)
+        result = run_dbt(["run", "--select", model], expect_pass=False)
+        assert f"'{action}' requires mode: explicit" in str(result.results[0].message)
 
     @pytest.mark.skip_database_type(
         "duckdb", reason="This test validates a DuckLake-specific MERGE restriction"

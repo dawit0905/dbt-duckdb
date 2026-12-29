@@ -82,7 +82,7 @@
     {%- set by_name_columns = none -%}
     {%- set ns = namespace(uses_by_name=false) -%}
     {%- for clause in when_matched_clauses + when_not_matched_clauses -%}
-        {%- if clause.get('action') in ('update', 'insert') and clause.get('mode') == 'by_name' -%}
+        {%- if clause.get('action') in ('update', 'insert') and (clause.get('mode') or 'by_name') == 'by_name' -%}
             {%- set ns.uses_by_name = true -%}
         {%- endif -%}
     {%- endfor -%}
@@ -114,18 +114,19 @@
         {%- endif %}
     THEN
         {% if when_matched.get('action') == 'update' %}
-            {%- if when_matched.get('mode') == 'by_name' and by_name_columns is not none -%}
+            {%- set mode = when_matched.get('mode') or 'by_name' -%}
+            {%- if mode == 'by_name' and by_name_columns is not none -%}
             UPDATE SET
                 {% for column in by_name_columns -%}
                 {{ column }} = DBT_INTERNAL_SOURCE.{{ column }}{% if not loop.last %}, {% endif %}
                 {%- endfor %}
-            {%- elif when_matched.get('mode') == 'by_name' -%}
+            {%- elif mode == 'by_name' -%}
             UPDATE BY NAME
-            {%- elif when_matched.get('mode') == 'by_position' -%}
+            {%- elif mode == 'by_position' -%}
             UPDATE BY POSITION
-            {%- elif when_matched.get('mode') == 'star' -%}
+            {%- elif mode == 'star' -%}
             UPDATE SET *
-            {%- elif when_matched.get('mode') == 'explicit' -%}
+            {%- elif mode == 'explicit' -%}
                 {%- set include_columns = when_matched.get('update', {}).get('include', []) -%}
                 {%- set exclude_columns = when_matched.get('update', {}).get('exclude', []) -%}
                 {%- set set_expressions = when_matched.get('update', {}).get('set_expressions', {}) -%}
@@ -177,19 +178,20 @@
             {%- endfor %}
 
         {%- elif when_not_matched.get('action') == 'insert' %}
-            {%- if when_not_matched.get('mode') == 'by_name' and by_name_columns is not none -%}
+            {%- set mode = when_not_matched.get('mode') or 'by_name' -%}
+            {%- if mode == 'by_name' and by_name_columns is not none -%}
             INSERT
                 ({{ by_name_columns | join(', ') }})
                 VALUES ({% for column in by_name_columns -%}
                 DBT_INTERNAL_SOURCE.{{ column }}{% if not loop.last %}, {% endif %}
                 {%- endfor %})
-            {%- elif when_not_matched.get('mode') == 'by_name' -%}
+            {%- elif mode == 'by_name' -%}
             INSERT BY NAME
-            {%- elif when_not_matched.get('mode') == 'by_position' -%}
+            {%- elif mode == 'by_position' -%}
             INSERT BY POSITION
-            {%- elif when_not_matched.get('mode') == 'star' -%}
+            {%- elif mode == 'star' -%}
             INSERT *
-            {%- elif when_not_matched.get('mode') == 'explicit' -%}
+            {%- elif mode == 'explicit' -%}
             {%- set insert_columns = when_not_matched.get('insert', {}).get('columns', []) -%}
             {%- set insert_values = when_not_matched.get('insert', {}).get('values', []) -%}
 

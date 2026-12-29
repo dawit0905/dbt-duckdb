@@ -88,9 +88,12 @@
   {%- elif merge_clauses.get(clause_type)|length == 0 -%}
     {%- do errors.append("merge_clauses." ~ clause_type ~ " must contain at least one element") -%}
   {%- else -%}
+    {%- set explicit_action = 'update' if clause_type == 'when_matched' else 'insert' -%}
     {%- for clause in merge_clauses.get(clause_type) -%}
       {%- if clause is not mapping -%}
         {%- do errors.append("merge_clauses." ~ clause_type ~ " elements must be dictionaries, found: " ~ clause) -%}
+      {%- elif clause.get('action') == explicit_action and clause.get(explicit_action) and not clause.get('mode') -%}
+        {%- do errors.append("merge_clauses." ~ clause_type ~ " with '" ~ explicit_action ~ "' requires mode: explicit") -%}
       {%- endif -%}
     {%- endfor -%}
   {%- endif -%}
